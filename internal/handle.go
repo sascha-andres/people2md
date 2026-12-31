@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,7 +32,7 @@ func sanitizePhoneNumber(number string) string {
 }
 
 // filterCalls returns a list of calls that are related to the contact
-func filterCalls(c types.Contact, allCalls *sbrdata.Calls) *types.CallDataWrapper {
+func filterCalls(c types.Contact, allCalls *sbrdata.Calls, dump *propertyDump) *types.CallDataWrapper {
 	var result = &types.CallDataWrapper{}
 
 	rn := func(in string) string {
@@ -78,6 +80,9 @@ func filterCalls(c types.Contact, allCalls *sbrdata.Calls) *types.CallDataWrappe
 			}
 		}
 		if include {
+			if dump != nil {
+				dump.Calls = append(dump.Calls, call)
+			}
 			c := types.CallWrapper{
 				Number:                    call.Number,
 				SanitizedNumber:           rn(call.Number),
@@ -108,7 +113,7 @@ func filterCalls(c types.Contact, allCalls *sbrdata.Calls) *types.CallDataWrappe
 }
 
 // handle is running the generation process
-func (app *Application) handle(data types.DataReferences, generator types.DataBuilder, templates *types.Templates) {
+func (app *Application) handle(data types.DataReferences, generator types.DataBuilder, templates *types.Templates, dump *propertyDump) error {
 	e := &types.Elements{}
 
 	e.ETag = data.Contact.Etag
@@ -118,7 +123,7 @@ func (app *Application) handle(data types.DataReferences, generator types.DataBu
 	}
 
 	if 0 == len(data.Contact.Names) && 0 == len(data.Contact.Organizations) {
-		return
+		return nil
 	}
 	if len(data.Contact.Names) > 0 {
 		data.Contact.Names[0].DisplayName = strings.TrimSpace(data.Contact.Names[0].DisplayName)
@@ -137,9 +142,12 @@ func (app *Application) handle(data types.DataReferences, generator types.DataBu
 	} else {
 		e.MainLinkName = toFileName(data.Contact.Organizations[0].Name)
 	}
+	if dump != nil && (!filepath.IsLocal(e.MainLinkName) || e.MainLinkName == "." || strings.ContainsAny(e.MainLinkName, `/\`)) {
+		return fmt.Errorf("invalid contact file name %q", e.MainLinkName)
+	}
 	filteredCalls := filterCalls(*data.Contact, &sbrdata.Calls{
 		Call: data.Collection.Calls,
-	})
+	}, dump)
 	slices.SortFunc(filteredCalls.Call, func(i, j types.CallWrapper) int {
 		a, err := strconv.Atoi(i.GetDate())
 		if err != nil {
@@ -152,8 +160,8 @@ func (app *Application) handle(data types.DataReferences, generator types.DataBu
 		return b - a
 	})
 	e.CallData = filteredCalls
-	ml = addSmsToList(data.Contact, &sbrdata.Messages{Sms: data.Collection.Sms}, ml)
-	ml = addMmsToList(data.Contact, &sbrdata.Messages{Mms: data.Collection.Mms}, ml)
+	ml = addSmsToList(data.Contact, &sbrdata.Messages{Sms: data.Collection.Sms}, ml, dump)
+	ml = addMmsToList(data.Contact, &sbrdata.Messages{Mms: data.Collection.Mms}, ml, dump)
 	slices.SortFunc(ml, func(i, j types.Message) int {
 		if i.UnixTimestamp < j.UnixTimestamp {
 			return -1
@@ -171,8 +179,13 @@ func (app *Application) handle(data types.DataReferences, generator types.DataBu
 	e.PhoneNumbers = generator.BuildPhoneNumbers(data.Contact, templates.PhoneNumbers)
 	e.Email = generator.BuildEmailAddresses(data.Contact, templates.EmailAddresses)
 	additionalDataPath := path.Join(data.PathForFiles, e.MainLinkName)
-	if _, err := os.Stat(additionalDataPath); os.IsNotExist(err) {
+	if _, err := os.Stat(additionalDataPath); !app.dryRun && os.IsNotExist(err) {
 		_ = os.MkdirAll(additionalDataPath, 0770)
+	}
+	if dump != nil {
+		if err := app.writeProperties(e.MainLinkName, dump); err != nil {
+			return err
+		}
 	}
 	if len(e.CallData.Call) > 0 && templates.Calls != nil {
 		var (
@@ -202,6 +215,7 @@ func (app *Application) handle(data types.DataReferences, generator types.DataBu
 		_ = templates.NotesSheet.Execute(&notesSheetBuffer, e)
 		app.writeBufferToFile(notesSheetBuffer, destinationPath)
 	}
+	return nil
 }
 
 // writeBufferToFile writes the buffer to a file
@@ -246,7 +260,7 @@ func (app *Application) writeBufferToFile(buff bytes.Buffer, destinationPath str
 }
 
 // addMmsToList adds mms messages to the message list
-func addMmsToList(c *types.Contact, sms *sbrdata.Messages, ml types.MessageList) types.MessageList {
+func addMmsToList(c *types.Contact, sms *sbrdata.Messages, ml types.MessageList, dump *propertyDump) types.MessageList {
 	for _, message := range sms.Mms {
 		include := false
 		for _, name := range c.Names {
@@ -264,6 +278,9 @@ func addMmsToList(c *types.Contact, sms *sbrdata.Messages, ml types.MessageList)
 			}
 		}
 		if include {
+			if dump != nil {
+				dump.Mms = append(dump.Mms, message)
+			}
 			d, err := strconv.ParseUint(message.Date, 10, 64)
 			if err != nil {
 				continue
@@ -309,7 +326,7 @@ func sanitizeBody(body string) string {
 }
 
 // addSmsToList adds sms messages to the message list
-func addSmsToList(c *types.Contact, sms *sbrdata.Messages, ml types.MessageList) types.MessageList {
+func addSmsToList(c *types.Contact, sms *sbrdata.Messages, ml types.MessageList, dump *propertyDump) types.MessageList {
 	for _, message := range sms.Sms {
 		include := false
 		for _, name := range c.Names {
@@ -327,6 +344,9 @@ func addSmsToList(c *types.Contact, sms *sbrdata.Messages, ml types.MessageList)
 			}
 		}
 		if include {
+			if dump != nil {
+				dump.Sms = append(dump.Sms, message)
+			}
 			d, err := strconv.ParseUint(message.Date, 10, 64)
 			if err != nil {
 				continue

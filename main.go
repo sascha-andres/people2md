@@ -11,7 +11,7 @@ import (
 var (
 	collectionFile, pathToGroups, pathToContacts   string
 	memberShipsAsTag, tagPrefix                    string
-	verbose, dryRun                                bool
+	verbose, dryRun, dumpProperties                bool
 	pathForFiles, fileExtension                    string
 	templateGroup, templateType, templateDirectory string
 )
@@ -34,6 +34,7 @@ func init() {
 	// output flags
 	flag.StringVar(&pathForFiles, "output", ".", "store output in this directory")
 	flag.BoolVar(&dryRun, "dry-run", false, "do not write files")
+	flag.BoolVar(&dumpProperties, "dump-properties", false, "write contact, calls, SMS and MMS to a Data.json file per contact")
 	flag.BoolVar(&verbose, "verbose", false, "print some output while operating")
 	flag.StringVar(&fileExtension, "extension", "md", "file extension for output files")
 }
@@ -66,6 +67,7 @@ func run() error {
 		internal.WithVerbose(verbose),
 		internal.WithFileExtension(fileExtension),
 		internal.WithDryRun(dryRun),
+		internal.WithDumpProperties(dumpProperties),
 	)
 
 	if err != nil {

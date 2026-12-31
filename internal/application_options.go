@@ -5,6 +5,13 @@ import (
 	"os"
 )
 
+func WithDumpProperties(enabled bool) Option {
+	return func(application *Application) error {
+		application.dumpProperties = enabled
+		return nil
+	}
+}
+
 func WithDryRun(dryRun bool) Option {
 	return func(application *Application) error {
 		application.dryRun = dryRun
