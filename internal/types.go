@@ -26,6 +26,7 @@ type (
 		templateDirectory string
 		templateGroup     string
 		dryRun            bool
+		dumpProperties    bool
 	}
 
 	Option func(application *Application) error
@@ -49,17 +50,24 @@ func NewApplication(opts ...Option) (*Application, error) {
 type Contacts []types.Contact
 type Groups []types.ContactGroup
 
-func (app *Application) getContacts() (Contacts, error) {
+func (app *Application) getContacts() (Contacts, []json.RawMessage, error) {
 	data, err := os.ReadFile(app.pathToContacts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var contacts []types.Contact
 	log.Print("reading contacts")
 	if err := json.Unmarshal(data, &contacts); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return contacts, nil
+	// Keep fields not represented by types.Contact only when exporting them.
+	var originals []json.RawMessage
+	if app.dumpProperties {
+		if err := json.Unmarshal(data, &originals); err != nil {
+			return nil, nil, err
+		}
+	}
+	return contacts, originals, nil
 }
 
 func (app *Application) getGroups() (Groups, error) {
@@ -77,7 +85,7 @@ func (app *Application) getGroups() (Groups, error) {
 
 // Run executes the application
 func (app *Application) Run() error {
-	contacts, err := app.getContacts()
+	contacts, originals, err := app.getContacts()
 	if err != nil {
 		return err
 	}
@@ -108,15 +116,26 @@ func (app *Application) Run() error {
 		return err
 	}
 
-	for _, c := range contacts {
-		app.handle(types.DataReferences{
+	for i, c := range contacts {
+		var dump *propertyDump
+		if app.dumpProperties {
+			dump = &propertyDump{
+				Contact: originals[i],
+				Calls:   []sbrdata.Call{},
+				Sms:     []sbrdata.SMS{},
+				Mms:     []sbrdata.MMS{},
+			}
+		}
+		if err := app.handle(types.DataReferences{
 			Contact:      &c,
 			PathForFiles: app.pathForFiles,
 			Tags:         app.memberShipsAsTag,
 			TagPrefix:    app.tagPrefix,
 			Groups:       groups,
 			Collection:   collection,
-		}, g, templates)
+		}, g, templates, dump); err != nil {
+			return err
+		}
 	}
 	return nil
 }

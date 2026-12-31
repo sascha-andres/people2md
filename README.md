@@ -19,6 +19,8 @@ arguments:
 * tags - a list of Google labels that will be applied in addition to the contact tag
 * contacts - pass the path to contacts.json, defaulting to just the file name
 * groups - pass the path to groups.json, defaulting to just the file name
+* collection-file - path to the JSON collection of calls, SMS and MMS
+* dump-properties - also write a JSON file for each contact (off by default)
 
 You can dump the default templates to the current directory by calling `people2md dump-templates`.
 
@@ -34,9 +36,20 @@ To print out the call history and SMS you can provide SMS and calls using a back
 This is an Android only app. Due to a lack of iPhone and knowledge of it's ecosystem there is no support for it. Feel free
 to contribute.
 
-## Upcoming feature
+## Exporting contact properties
 
-- [ ] allow dumping of properties
+    people2md --collection-file collection.json --output private-notes --dump-properties
+
+With an existing output directory named `private-notes`, this writes, for example,
+`private-notes/Ada/Ada Data.json` alongside Ada's notes. The filename always ends in
+`.json`, even with a custom Markdown extension. The file contains the original goobook
+`contact` object and the matching `calls`, `sms` and `mms` arrays from the collection.
+Message text is preserved before Markdown formatting.
+
+Use a private output directory. The export can include fields omitted from the templates
+and full message text. Matching follows the same names and phone numbers as the Markdown
+output, so check for duplicate contact names. Use `--dry-run` to preview the files.
+Running without `--dump-properties` leaves existing JSON files untouched.
 
 ## History
 
